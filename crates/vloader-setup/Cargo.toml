@@ -1,0 +1,22 @@
+[package]
+name = "vloader-setup"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "Vloader-Setup"
+path = "src/main.rs"
+
+[dependencies]
+vloader-core = { path = "../vloader-core" }
+vloader-glass = { path = "../vloader-glass" }
+gpui-kit.workspace = true
+glam.workspace = true
+tokio.workspace = true
+rfd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
