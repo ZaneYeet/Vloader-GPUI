@@ -198,6 +198,10 @@ pub struct VloaderApp {
 
     pub hovered_card_id: Option<String>,
     pub card_hover_lift: HashMap<String, Spring>,
+    pub hovered_del_id: Option<String>,
+    pub del_hover_springs: HashMap<String, Spring>,
+    pub hovered_dl_id: Option<String>,
+    pub dl_hover_springs: HashMap<String, Spring>,
     pub saving_thumb_url: Option<String>,
 
     pub jobs: Vec<DownloadJobView>,
@@ -310,6 +314,10 @@ impl VloaderApp {
 
             hovered_card_id: None,
             card_hover_lift: HashMap::new(),
+            hovered_del_id: None,
+            del_hover_springs: HashMap::new(),
+            hovered_dl_id: None,
+            dl_hover_springs: HashMap::new(),
             saving_thumb_url: None,
 
             jobs: Vec::new(),
@@ -1304,6 +1312,30 @@ impl VloaderApp {
         self.card_hover_lift
             .retain(|id, sp| self.hovered_card_id.as_ref() == Some(id) || sp.value.abs() > 0.05);
 
+        for (id, sp) in &mut self.del_hover_springs {
+            let target = if self.hovered_del_id.as_ref() == Some(id) {
+                1.0
+            } else {
+                0.0
+            };
+            sp.set_target(target);
+            sp.step(dt);
+        }
+        self.del_hover_springs
+            .retain(|id, sp| self.hovered_del_id.as_ref() == Some(id) || sp.value > 0.01);
+
+        for (id, sp) in &mut self.dl_hover_springs {
+            let target = if self.hovered_dl_id.as_ref() == Some(id) {
+                1.0
+            } else {
+                0.0
+            };
+            sp.set_target(target);
+            sp.step(dt);
+        }
+        self.dl_hover_springs
+            .retain(|id, sp| self.hovered_dl_id.as_ref() == Some(id) || sp.value > 0.01);
+
         for job in &mut self.jobs {
             job.display_percent.step(dt);
         }
@@ -1412,6 +1444,8 @@ impl VloaderApp {
             || !self.hero_fade.is_settled()
             || !self.gathering_pill_spring.is_settled()
             || self.card_hover_lift.values().any(|s| !s.is_settled())
+            || self.del_hover_springs.values().any(|s| !s.is_settled())
+            || self.dl_hover_springs.values().any(|s| !s.is_settled())
             || self.jobs.iter().any(|j| !j.display_percent.is_settled());
         let inspector_active = match &self.inspector {
             Some(InspectorState::Single(s)) => {

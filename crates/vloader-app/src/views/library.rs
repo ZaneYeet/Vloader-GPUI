@@ -10,7 +10,8 @@ use vloader_core::{
 };
 use vloader_glass::{
     circular_glass_button, glass_capsule, glass_card_shell, glass_sheet, hover_glow_canvas,
-    render_image_canvas, text_muted, text_primary, text_secondary, vector_icon_canvas, VectorIcon,
+    render_image_canvas, text_muted, text_primary, text_secondary, uiverse_delete_button,
+    vector_icon_canvas, Spring, SpringConfig, VectorIcon,
 };
 
 use crate::state::VloaderApp;
@@ -86,6 +87,12 @@ pub fn render_library(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl In
         let path_open = PathBuf::from(&entry.file_path);
         let path_reveal = path_open.clone();
         let entry_id = entry.id.clone();
+        let del_hover_id = entry.id.clone();
+        let del_hover_t = app
+            .del_hover_springs
+            .get(&entry.id)
+            .map(|s| s.value)
+            .unwrap_or(0.0);
 
         let card = glass_card_shell()
             .id(("lib-card", idx))
@@ -120,10 +127,14 @@ pub fn render_library(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl In
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(6.0))
                     .child(
                         div()
                             .text_size(px(10.5))
                             .text_color(text_muted())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .child(format!(
                                 "{} · {}",
                                 entry.format_label,
@@ -151,13 +162,25 @@ pub fn render_library(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl In
                                     .child(vector_icon_canvas(VectorIcon::Folder, 13.0, text_secondary())),
                             )
                             .child(
-                                circular_glass_button(30.0)
-                                    .id(("lib-del", idx))
+                                uiverse_delete_button(("lib-del", idx), del_hover_t, 30.0)
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            this.hovered_del_id = Some(del_hover_id.clone());
+                                            this.del_hover_springs
+                                                .entry(del_hover_id.clone())
+                                                .or_insert_with(|| {
+                                                    Spring::new(0.0, SpringConfig::SNAPPY)
+                                                });
+                                        } else if this.hovered_del_id.as_ref() == Some(&del_hover_id)
+                                        {
+                                            this.hovered_del_id = None;
+                                        }
+                                        cx.notify();
+                                    }))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.delete_confirm_id = Some(entry_id.clone());
                                         cx.notify();
-                                    }))
-                                    .child(vector_icon_canvas(VectorIcon::Close, 12.0, text_muted())),
+                                    })),
                             ),
                     ),
             );

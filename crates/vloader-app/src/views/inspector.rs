@@ -11,7 +11,7 @@ use vloader_core::{
 };
 use vloader_glass::{
     circular_glass_button, glass_capsule, glass_sheet, render_image_canvas, text_muted,
-    text_primary, text_secondary, vector_icon_canvas, VectorIcon,
+    text_primary, text_secondary, uiverse_download_button, vector_icon_canvas, VectorIcon,
 };
 
 use crate::state::{AppPage, InspectorState, PlaylistTextField, SingleInspector, VloaderApp};
@@ -861,14 +861,27 @@ pub fn render_inspector_modal(app: &VloaderApp, cx: &mut Context<VloaderApp>) ->
                         ),
                 );
             } else {
+                let dl_hover_t = app
+                    .dl_hover_springs
+                    .get("start-download-btn")
+                    .map(|s| s.value)
+                    .unwrap_or(0.0);
                 modal = modal.child(
                     div().flex().justify_end().pt(px(4.0)).child(
-                        glass_capsule(9999.0)
-                            .id("start-download-btn")
-                            .px(px(24.0))
-                            .py(px(11.0))
-                            .bg(hsla(0.0, 0.0, 1.0, 0.92))
-                            .cursor_pointer()
+                        uiverse_download_button("start-download-btn", "Download Now", dl_hover_t, false)
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.hovered_dl_id = Some("start-download-btn".to_string());
+                                    this.dl_hover_springs
+                                        .entry("start-download-btn".to_string())
+                                        .or_insert_with(|| {
+                                            vloader_glass::Spring::new(0.0, vloader_glass::SpringConfig::SNAPPY)
+                                        });
+                                } else if this.hovered_dl_id.as_deref() == Some("start-download-btn") {
+                                    this.hovered_dl_id = None;
+                                }
+                                cx.notify();
+                            }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(InspectorState::Single(si)) = this.inspector.take() {
                                     let fmt_obj = si.info.formats.iter().find(|f| {
@@ -924,14 +937,7 @@ pub fn render_inspector_modal(app: &VloaderApp, cx: &mut Context<VloaderApp>) ->
                                     this.switch_page(AppPage::Downloads);
                                 }
                                 cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(hsla(0.0, 0.0, 0.0, 1.0))
-                                    .child("Start Download"),
-                            ),
+                            })),
                     ),
                 );
             }
@@ -1788,14 +1794,32 @@ pub fn render_inspector_modal(app: &VloaderApp, cx: &mut Context<VloaderApp>) ->
                                 "{selected_count} of {total_count} selected · {custom_count} custom"
                             )),
                     )
-                    .child(
-                        glass_capsule(9999.0)
-                            .id("pl-download-all")
-                            .px(px(22.0))
-                            .py(px(10.0))
-                            .bg(hsla(0.0, 0.0, 1.0, 0.92))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
+                    .child({
+                        let dl_hover_t = app
+                            .dl_hover_springs
+                            .get("pl-download-all")
+                            .map(|s| s.value)
+                            .unwrap_or(0.0);
+                        uiverse_download_button(
+                            "pl-download-all",
+                            format!("Download Selected ({selected_count})"),
+                            dl_hover_t,
+                            false,
+                        )
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.hovered_dl_id = Some("pl-download-all".to_string());
+                                this.dl_hover_springs
+                                    .entry("pl-download-all".to_string())
+                                    .or_insert_with(|| {
+                                        vloader_glass::Spring::new(0.0, vloader_glass::SpringConfig::SNAPPY)
+                                    });
+                            } else if this.hovered_dl_id.as_deref() == Some("pl-download-all") {
+                                this.hovered_dl_id = None;
+                            }
+                            cx.notify();
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(InspectorState::Playlist(mut pl)) =
                                     this.inspector.take()
                                 {
@@ -1836,14 +1860,7 @@ pub fn render_inspector_modal(app: &VloaderApp, cx: &mut Context<VloaderApp>) ->
                                 }
                                 cx.notify();
                             }))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(hsla(0.0, 0.0, 0.0, 1.0))
-                                    .child(format!("Download Selected ({selected_count})")),
-                            ),
-                    ),
+                    }),
             );
 
             overlay.child(modal).into_any_element()

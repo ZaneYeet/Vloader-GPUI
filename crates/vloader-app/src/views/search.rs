@@ -6,7 +6,7 @@ use vloader_core::types::{format_duration, SearchFilter};
 use vloader_glass::{
     circular_glass_button, conic_progress_ring_canvas, glass_capsule, glass_card_shell,
     hover_glow_canvas, render_image_canvas, specular_rim_canvas, text_muted, text_primary,
-    text_secondary, vector_icon_canvas, Spring, SpringConfig, VectorIcon,
+    text_secondary, uiverse_download_button, vector_icon_canvas, Spring, SpringConfig, VectorIcon,
 };
 
 use crate::state::VloaderApp;
@@ -479,11 +479,13 @@ pub fn render_search(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl Int
                         .flex()
                         .items_center()
                         .justify_between()
+                        .gap(px(6.0))
                         .child(
                             div()
                                 .text_size(px(11.0))
                                 .text_color(text_muted())
-                                .max_w(px(118.0))
+                                .flex_1()
+                                .min_w_0()
                                 .truncate()
                                 .child(format!("{} · {}", item.channel, item.views_text)),
                         )
@@ -531,19 +533,39 @@ pub fn render_search(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl Int
                                                 .child("Formats"),
                                         ),
                                 )
-                                .child(
-                                    circular_glass_button(30.0)
-                                        .id(("quick-dl-btn", idx))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.inspect_url(url_for_dl.clone());
-                                            cx.notify();
-                                        }))
-                                        .child(vector_icon_canvas(
-                                            VectorIcon::Download,
-                                            14.0,
-                                            text_primary(),
-                                        )),
-                                ),
+                                .child({
+                                    let dl_key = format!("quick-dl-{idx}");
+                                    let dl_key_hover = dl_key.clone();
+                                    let dl_hover_t = app
+                                        .dl_hover_springs
+                                        .get(&dl_key)
+                                        .map(|s| s.value)
+                                        .unwrap_or(0.0);
+                                    uiverse_download_button(
+                                        ("quick-dl-btn", idx),
+                                        "Download",
+                                        dl_hover_t,
+                                        true,
+                                    )
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            this.hovered_dl_id = Some(dl_key_hover.clone());
+                                            this.dl_hover_springs
+                                                .entry(dl_key_hover.clone())
+                                                .or_insert_with(|| {
+                                                    Spring::new(0.0, SpringConfig::SNAPPY)
+                                                });
+                                        } else if this.hovered_dl_id.as_ref() == Some(&dl_key_hover)
+                                        {
+                                            this.hovered_dl_id = None;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.inspect_url(url_for_dl.clone());
+                                        cx.notify();
+                                    }))
+                                }),
                         ),
                 );
 
