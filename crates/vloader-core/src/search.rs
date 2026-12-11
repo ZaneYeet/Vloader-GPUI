@@ -11,9 +11,9 @@ const INNERTUBE_SEARCH_URL: &str = "https://www.youtube.com/youtubei/v1/search?p
 fn filter_params(filter: SearchFilter) -> Option<&'static str> {
     match filter {
         SearchFilter::All => None,
-        SearchFilter::Videos => Some("EgIQAQ%3D%3D"),
-        SearchFilter::Live => Some("EgJAAQ%3D%3D"),
-        SearchFilter::Shorts => Some("EgIYAQ%3D%3D"),
+        SearchFilter::Videos => Some("EgIQAQ=="),
+        SearchFilter::Live => Some("EgJAAQ=="),
+        SearchFilter::Shorts => Some("EgIYAQ=="),
     }
 }
 
@@ -48,7 +48,7 @@ pub async fn search_initial(
     }
 
     // Automatic fallback to yt-dlp flat-playlist search
-    ytdlp_search_fallback(query, 1, 20, seen_ids).await
+    ytdlp_search_fallback(query, filter, 1, 20, seen_ids).await
 }
 
 pub async fn search_more(
@@ -107,6 +107,15 @@ pub fn parse_innertube_response(
     (items, continuation)
 }
 
+fn item_matches_filter(item: &SearchItem, filter: SearchFilter) -> bool {
+    match filter {
+        SearchFilter::All => true,
+        SearchFilter::Videos => !item.is_live && !item.is_short,
+        SearchFilter::Live => item.is_live,
+        SearchFilter::Shorts => item.is_short,
+    }
+}
+
 fn collect_renderers(
     node: &Value,
     filter: SearchFilter,
@@ -118,13 +127,21 @@ fn collect_renderers(
         Value::Object(map) => {
             if let Some(vr) = map.get("videoRenderer") {
                 if let Some(item) = parse_video_renderer(vr) {
-                    let passes_filter = match filter {
-                        SearchFilter::All => true,
-                        SearchFilter::Videos => !item.is_live && !item.is_short,
-                        SearchFilter::Live => item.is_live,
-                        SearchFilter::Shorts => item.is_short,
-                    };
-                    if passes_filter && seen_ids.insert(item.id.clone()) {
+                    if item_matches_filter(&item, filter) && seen_ids.insert(item.id.clone()) {
+                        items.push(item);
+                    }
+                }
+            }
+            if let Some(sl) = map.get("shortsLockupViewModel") {
+                if let Some(item) = parse_shorts_lockup(sl) {
+                    if item_matches_filter(&item, filter) && seen_ids.insert(item.id.clone()) {
+                        items.push(item);
+                    }
+                }
+            }
+            if let Some(ri) = map.get("reelItemRenderer") {
+                if let Some(item) = parse_reel_item(ri) {
+                    if item_matches_filter(&item, filter) && seen_ids.insert(item.id.clone()) {
                         items.push(item);
                     }
                 }
@@ -215,20 +232,35 @@ fn parse_video_renderer(vr: &Value) -> Option<SearchItem> {
             })
             .unwrap_or(false);
 
+    let nav_url = vr
+        .pointer("/navigationEndpoint/commandMetadata/webCommandMetadata/url")
+        .and_then(|u| u.as_str())
+        .unwrap_or("");
+    let has_reel_endpoint = vr.pointer("/navigationEndpoint/reelWatchEndpoint").is_some();
     let duration_sec = parse_duration_text(&duration_text);
-    let is_short = duration_sec > 0 && duration_sec <= 60;
+    let is_short = has_reel_endpoint
+        || nav_url.contains("/shorts/")
+        || (duration_sec > 0 && duration_sec <= 60);
     let channel = read_text(vr.get("ownerText"))
         .trim()
         .to_string();
     let views_text = read_text(vr.get("shortViewCountText"));
 
+    let url = if is_short {
+        format!("https://www.youtube.com/shorts/{id}")
+    } else {
+        format!("https://www.youtube.com/watch?v={id}")
+    };
+
     Some(SearchItem {
-        url: format!("https://www.youtube.com/watch?v={id}"),
+        url,
         id,
         title,
         thumbnail_url,
         duration_text: if is_live {
             "LIVE".to_string()
+        } else if is_short && duration_text.is_empty() {
+            "SHORT".to_string()
         } else {
             duration_text
         },
@@ -240,8 +272,96 @@ fn parse_video_renderer(vr: &Value) -> Option<SearchItem> {
     })
 }
 
+fn parse_shorts_lockup(sl: &Value) -> Option<SearchItem> {
+    let id = sl
+        .pointer("/onTap/innertubeCommand/reelWatchEndpoint/videoId")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            sl.get("entityId")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.strip_prefix("shorts-shelf-item-"))
+        })?
+        .to_string();
+
+    let title = sl
+        .pointer("/overlayMetadata/primaryText/content")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            sl.get("accessibilityText")
+                .and_then(|v| v.as_str())
+                .map(|s| s.split(" - play Short").next().unwrap_or(s).trim().to_string())
+        })?;
+
+    if title.is_empty() {
+        return None;
+    }
+
+    let thumbnail_url = sl
+        .pointer("/thumbnailViewModel/thumbnailViewModel/image/sources")
+        .or_else(|| sl.pointer("/onTap/innertubeCommand/reelWatchEndpoint/thumbnail/thumbnails"))
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.last())
+        .and_then(|t| t.get("url"))
+        .and_then(|u| u.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+
+    let views_text = sl
+        .pointer("/overlayMetadata/secondRow/metadataParts/0/text/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    Some(SearchItem {
+        url: format!("https://www.youtube.com/shorts/{id}"),
+        id,
+        title,
+        thumbnail_url,
+        duration_text: "SHORT".to_string(),
+        duration_sec: 0,
+        channel: String::new(),
+        views_text,
+        is_live: false,
+        is_short: true,
+    })
+}
+
+fn parse_reel_item(ri: &Value) -> Option<SearchItem> {
+    let id = ri.get("videoId")?.as_str()?.to_string();
+    let title = read_text(ri.get("headline"));
+    if title.is_empty() {
+        return None;
+    }
+    let thumbnail_url = ri
+        .pointer("/thumbnail/thumbnails")
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.last())
+        .and_then(|t| t.get("url"))
+        .and_then(|u| u.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+    let views_text = read_text(ri.get("viewCountText"));
+
+    Some(SearchItem {
+        url: format!("https://www.youtube.com/shorts/{id}"),
+        id,
+        title,
+        thumbnail_url,
+        duration_text: "SHORT".to_string(),
+        duration_sec: 0,
+        channel: String::new(),
+        views_text,
+        is_live: false,
+        is_short: true,
+    })
+}
+
 async fn ytdlp_search_fallback(
     query: &str,
+    filter: SearchFilter,
     start: usize,
     end: usize,
     seen_ids: &mut HashSet<String>,
@@ -296,10 +416,15 @@ async fn ytdlp_search_fallback(
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string();
-            items.push(SearchItem {
+            let is_short = duration_sec > 0 && duration_sec <= 60;
+            let item = SearchItem {
                 id: id.to_string(),
                 title,
-                url: format!("https://www.youtube.com/watch?v={id}"),
+                url: if is_short {
+                    format!("https://www.youtube.com/shorts/{id}")
+                } else {
+                    format!("https://www.youtube.com/watch?v={id}")
+                },
                 thumbnail_url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
                 duration_text: if is_live {
                     "LIVE".to_string()
@@ -310,8 +435,11 @@ async fn ytdlp_search_fallback(
                 channel,
                 views_text: String::new(),
                 is_live,
-                is_short: duration_sec > 0 && duration_sec <= 60,
-            });
+                is_short,
+            };
+            if item_matches_filter(&item, filter) {
+                items.push(item);
+            }
         }
     }
     Ok((items, None))
@@ -372,5 +500,54 @@ mod tests {
         assert_eq!(items[0].id, "abc123");
         assert_eq!(items[0].duration_sec, 12 * 60 + 34);
         assert_eq!(token.as_deref(), Some("NEXT_PAGE_TOKEN_XYZ"));
+    }
+
+    #[test]
+    fn test_shorts_and_all_filters() {
+        let sample = json!({
+            "contents": [
+                {
+                    "videoRenderer": {
+                        "videoId": "vid_long",
+                        "title": { "runs": [{ "text": "Long Video" }] },
+                        "lengthText": { "simpleText": "10:00" }
+                    }
+                },
+                {
+                    "shortsLockupViewModel": {
+                        "entityId": "shorts-shelf-item-short_1",
+                        "onTap": {
+                            "innertubeCommand": {
+                                "reelWatchEndpoint": {
+                                    "videoId": "short_1"
+                                }
+                            }
+                        },
+                        "overlayMetadata": {
+                            "primaryText": { "content": "Cool Short" },
+                            "secondRow": {
+                                "metadataParts": [{ "text": { "content": "91K views" } }]
+                            }
+                        }
+                    }
+                }
+            ]
+        });
+
+        let mut seen_all = HashSet::new();
+        let (all_items, _) = parse_innertube_response(&sample, SearchFilter::All, &mut seen_all);
+        assert_eq!(all_items.len(), 2);
+
+        let mut seen_videos = HashSet::new();
+        let (video_items, _) = parse_innertube_response(&sample, SearchFilter::Videos, &mut seen_videos);
+        assert_eq!(video_items.len(), 1);
+        assert_eq!(video_items[0].id, "vid_long");
+
+        let mut seen_shorts = HashSet::new();
+        let (short_items, _) = parse_innertube_response(&sample, SearchFilter::Shorts, &mut seen_shorts);
+        assert_eq!(short_items.len(), 1);
+        assert_eq!(short_items[0].id, "short_1");
+        assert!(short_items[0].is_short);
+        assert_eq!(short_items[0].url, "https://www.youtube.com/shorts/short_1");
     }
 }

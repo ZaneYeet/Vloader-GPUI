@@ -5,7 +5,7 @@
 // MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 
 use gpui_kit::{
-    canvas, div, hsla, point, px, Bounds, BoxShadow, Div, FontWeight, Hsla,
+    canvas, div, hsla, point, px, relative, Bounds, BoxShadow, Div, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
@@ -44,47 +44,23 @@ fn trash_icon_canvas(size_px: f32, color: Hsla) -> impl IntoElement {
     .h(px(size_px))
 }
 
-fn skewed_sweep_canvas(hover_t: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
-            let t = hover_t.clamp(0.0, 1.0);
-            if t <= 0.005 {
-                return;
-            }
-            let x0 = f32::from(bounds.origin.x);
-            let y0 = f32::from(bounds.origin.y);
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            if w <= 1.0 || h <= 1.0 {
-                return;
-            }
-            // Skew -15deg: tan(15deg) ~= 0.268
-            let skew = h * 0.268;
-            let sweep_w = (w + skew + 16.0) * t;
-            let left_x = x0 - 8.0;
-            let mut pb = PathBuilder::fill();
-            pb.move_to(Point::new(px(left_x + skew), px(y0)));
-            pb.line_to(Point::new(px(left_x + skew + sweep_w), px(y0)));
-            pb.line_to(Point::new(px(left_x + sweep_w), px(y0 + h + 1.0)));
-            pb.line_to(Point::new(px(left_x), px(y0 + h + 1.0)));
-            pb.close();
-            if let Ok(path) = pb.build() {
-                // #ff4655
-                let crimson = gpui_kit::Rgba {
-                    r: 1.0,
-                    g: 70.0 / 255.0,
-                    b: 85.0 / 255.0,
-                    a: 1.0,
-                };
-                window.paint_path(path, crimson);
-            }
-        },
-    )
-    .size_full()
-    .absolute()
-    .top_0()
-    .left_0()
+fn rounded_sweep_highlight(hover_t: f32) -> impl IntoElement {
+    let t = hover_t.clamp(0.0, 1.0);
+    // #ff4655
+    let crimson = gpui_kit::Rgba {
+        r: 1.0,
+        g: 70.0 / 255.0,
+        b: 85.0 / 255.0,
+        a: if t <= 0.005 { 0.0 } else { 1.0 },
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .bottom_0()
+        .w(relative(t))
+        .rounded(px(9999.0))
+        .bg(crimson)
 }
 
 /// Rounded tactical sweep Download button ported from Uiverse.io (`mrhyddenn/tricky-baboon-12`).
@@ -140,7 +116,7 @@ pub fn uiverse_download_button(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(skewed_sweep_canvas(t))
+                .child(rounded_sweep_highlight(t))
                 .child(
                     div()
                         .relative()

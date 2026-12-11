@@ -285,7 +285,7 @@ impl VloaderApp {
 
             search_query: String::new(),
             search_focused: true,
-            search_filter: SearchFilter::All,
+            search_filter: SearchFilter::Videos,
             search_items: Vec::new(),
             seen_ids: HashSet::new(),
             continuation_token: None,
