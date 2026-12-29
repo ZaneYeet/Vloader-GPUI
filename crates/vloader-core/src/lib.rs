@@ -8,6 +8,7 @@ pub mod search;
 pub mod storage;
 pub mod system;
 pub mod types;
+pub mod updater;
 pub mod win32;
 
 pub use types::*;

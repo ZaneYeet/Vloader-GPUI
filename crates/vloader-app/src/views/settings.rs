@@ -13,7 +13,7 @@ use vloader_glass::{
     text_secondary,
 };
 
-use crate::state::VloaderApp;
+use crate::state::{AppUpdateState, VloaderApp};
 
 pub fn render_settings(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl IntoElement {
     let mut root = div()
@@ -545,6 +545,105 @@ pub fn render_settings(app: &VloaderApp, cx: &mut Context<VloaderApp>) -> impl I
         );
 
     root = root.child(diag);
+
+    // 5. Updates & About
+    let (status_text, btn_label, can_check, can_install) = match &app.update_state {
+        AppUpdateState::Idle => (
+            format!("Version {} · Updates from ZaneYeet/Vloader-GPUI", vloader_core::core_version()),
+            "Check for Updates".to_string(),
+            true,
+            false,
+        ),
+        AppUpdateState::Checking => (
+            "Checking GitHub Releases...".to_string(),
+            "Checking...".to_string(),
+            false,
+            false,
+        ),
+        AppUpdateState::UpToDate(v) => (
+            format!("Up to date (v{v})"),
+            "Check Again".to_string(),
+            true,
+            false,
+        ),
+        AppUpdateState::Available(info) => (
+            format!("Update v{} available ({:.1} MB)", info.version, info.asset_size as f64 / (1024.0 * 1024.0)),
+            format!("Update to v{} & Relaunch", info.version),
+            false,
+            true,
+        ),
+        AppUpdateState::Downloading { percent, status } => (
+            format!("{status} ({percent:.0}%)"),
+            format!("Updating {percent:.0}%"),
+            false,
+            false,
+        ),
+        AppUpdateState::Error(err) => (
+            format!("Update error: {err}"),
+            "Retry Check".to_string(),
+            true,
+            false,
+        ),
+    };
+
+    let updates = glass_card_shell()
+        .w_full()
+        .max_w(px(820.0))
+        .p(px(20.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(section_label("UPDATES"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(text_primary())
+                                .child(format!("Vloader v{}", vloader_core::core_version())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(text_muted())
+                                .child(status_text),
+                        ),
+                )
+                .child(
+                    glass_capsule(9999.0)
+                        .id("update-action-btn")
+                        .px(px(16.0))
+                        .py(px(7.0))
+                        .opacity(if can_check || can_install { 1.0 } else { 0.55 })
+                        .when(can_check || can_install, |el| {
+                            el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                if can_install {
+                                    this.install_update();
+                                } else {
+                                    this.check_for_updates(true);
+                                }
+                                cx.notify();
+                            }))
+                        })
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(text_primary())
+                                .child(btn_label),
+                        ),
+                ),
+        );
+
+    root = root.child(updates);
     root
 }
 

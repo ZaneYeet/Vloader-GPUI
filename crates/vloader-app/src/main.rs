@@ -610,6 +610,9 @@ fn main() {
                                     }
                                 }
                                 let tick_changed = this.tick();
+                                if this.should_quit_for_update {
+                                    should_quit = true;
+                                }
                                 active = this.needs_animation_frame();
                                 if should_notify || active || tick_changed {
                                     cx.notify();

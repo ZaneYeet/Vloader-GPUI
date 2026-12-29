@@ -12,6 +12,7 @@ use vloader_core::{
         AppSettings, BinaryStatus, DownloadProgress, DownloadRequest, DownloadState, HistoryEntry,
         MediaInfo, PlaylistGlobalConfig, SearchFilter, SearchItem, Spatial3DMode, VideoOverride,
     },
+    updater::{check_for_update, download_and_launch_updater, UpdateCheckResult, UpdateInfo},
     win32::reduced_motion_os_enabled,
 };
 use vloader_glass::{bgra_to_render_image, rgba_to_bgra, Spring, SpringConfig, WgpuGlassEngine};
@@ -155,6 +156,26 @@ pub enum AppEvent {
     ThumbnailSaved(String),
     TranscriptSaved(String),
     TranscriptError(String),
+    UpdateChecked {
+        res: Result<UpdateCheckResult, String>,
+        manual: bool,
+    },
+    UpdateProgress {
+        percent: f32,
+        status: String,
+    },
+    UpdateReadyToRelaunch,
+    UpdateError(String),
+}
+
+#[derive(Clone)]
+pub enum AppUpdateState {
+    Idle,
+    Checking,
+    UpToDate(String),
+    Available(UpdateInfo),
+    Downloading { percent: f32, status: String },
+    Error(String),
 }
 
 pub struct VloaderApp {
@@ -233,6 +254,9 @@ pub struct VloaderApp {
     pub dock_hovered_tab: Option<AppPage>,
     pub dock_hover_started: Option<Instant>,
 
+    pub update_state: AppUpdateState,
+    pub should_quit_for_update: bool,
+
     pub tx_events: mpsc::Sender<AppEvent>,
     pub rx_events: mpsc::Receiver<AppEvent>,
 }
@@ -268,6 +292,12 @@ impl VloaderApp {
             vloader_core::binaries::auto_update_tools().await;
             let status = probe_binaries(adapter_clone).await;
             let _ = tx_probe.send(AppEvent::BinariesProbed(status));
+        });
+
+        let tx_upd = tx_events.clone();
+        tokio_rt.spawn(async move {
+            let res = check_for_update().await;
+            let _ = tx_upd.send(AppEvent::UpdateChecked { res, manual: false });
         });
 
         Self {
@@ -349,9 +379,57 @@ impl VloaderApp {
             dock_hovered_tab: None,
             dock_hover_started: None,
 
+            update_state: AppUpdateState::Idle,
+            should_quit_for_update: false,
+
             tx_events,
             rx_events,
         }
+    }
+
+    pub fn check_for_updates(&mut self, manual: bool) {
+        if matches!(
+            self.update_state,
+            AppUpdateState::Checking | AppUpdateState::Downloading { .. }
+        ) {
+            return;
+        }
+        self.update_state = AppUpdateState::Checking;
+        let tx = self.tx_events.clone();
+        self.tokio_rt.spawn(async move {
+            let res = check_for_update().await;
+            let _ = tx.send(AppEvent::UpdateChecked { res, manual });
+        });
+    }
+
+    pub fn install_update(&mut self) {
+        let info = match &self.update_state {
+            AppUpdateState::Available(info) => info.clone(),
+            _ => return,
+        };
+        self.update_state = AppUpdateState::Downloading {
+            percent: 0.0,
+            status: "Starting update...".to_string(),
+        };
+        let tx = self.tx_events.clone();
+        self.tokio_rt.spawn(async move {
+            let tx_prog = tx.clone();
+            match download_and_launch_updater(&info, move |percent, status| {
+                let _ = tx_prog.send(AppEvent::UpdateProgress {
+                    percent,
+                    status: status.to_string(),
+                });
+            })
+            .await
+            {
+                Ok(()) => {
+                    let _ = tx.send(AppEvent::UpdateReadyToRelaunch);
+                }
+                Err(e) => {
+                    let _ = tx.send(AppEvent::UpdateError(e));
+                }
+            }
+        });
     }
 
     pub fn effective_3d_mode(&self) -> Spatial3DMode {
@@ -1292,6 +1370,40 @@ impl VloaderApp {
                         s.transcript_extracting = false;
                     }
                     self.search_error = Some(e);
+                }
+                AppEvent::UpdateChecked { res, manual } => match res {
+                    Ok(UpdateCheckResult::UpToDate { current_version }) => {
+                        self.update_state = AppUpdateState::UpToDate(current_version);
+                    }
+                    Ok(UpdateCheckResult::UpdateAvailable(info)) => {
+                        let ver = info.version.clone();
+                        self.update_state = AppUpdateState::Available(info);
+                        self.toast = Some(ToastState {
+                            message: format!("Update v{ver} available in Settings"),
+                            created_at: Instant::now(),
+                            pop_spring: {
+                                let mut s = Spring::new(0.0, SpringConfig::SNAPPY);
+                                s.set_target(1.0);
+                                s
+                            },
+                        });
+                    }
+                    Err(e) => {
+                        if manual {
+                            self.update_state = AppUpdateState::Error(e);
+                        } else {
+                            self.update_state = AppUpdateState::Idle;
+                        }
+                    }
+                },
+                AppEvent::UpdateProgress { percent, status } => {
+                    self.update_state = AppUpdateState::Downloading { percent, status };
+                }
+                AppEvent::UpdateReadyToRelaunch => {
+                    self.should_quit_for_update = true;
+                }
+                AppEvent::UpdateError(e) => {
+                    self.update_state = AppUpdateState::Error(e);
                 }
             }
         }
