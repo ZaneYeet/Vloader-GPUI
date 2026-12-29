@@ -1572,6 +1572,7 @@ impl VloaderApp {
         hero_active
             || springs_active
             || inspector_active
+            || self.inspecting_url
             || self.is_searching
             || self.is_loading_more
             || self.active_download_count() > 0
